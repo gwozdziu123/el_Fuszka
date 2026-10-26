@@ -116,6 +116,12 @@ Kliknięcie uprawnienia pozwala je edytować lub usunąć. Uprawnienia są zapis
   - Pokazuje też straty mocy, orientacyjną obciążalność Iz (PN-HD 60364-5-52, metoda C, PVC 70°C, 30°C)
     i najmniejszy przekrój spełniający warunek spadku i obciążalności.
   - Pominięta reaktancja przewodu – wynik dokładny dla przekrojów do ok. 50 mm².
+- **Przekroje AWG ↔ mm²:** dwa kierunki przeliczania.
+  - AWG → mm²: wybierz rozmiar (4/0 … 40) – pokazuje przekrój, średnicę drutu, najbliższy przekrój metryczny
+    i zamiennik metryczny o przekroju nie mniejszym (typoszereg IEC 60228).
+  - mm² → AWG: wpisz przekrój – pokazuje zamiennik AWG o przekroju nie mniejszym, najbliższy AWG,
+    popularny rozmiar parzysty i dokładną wartość AWG. Powyżej 4/0 podaje przekrój w kcmil.
+  - Wzory: `d = 0,127 mm · 92^((36 − n) / 39)`, `S = π · d² / 4`. Rozwijana tabela wszystkich rozmiarów AWG.
 
 Kalkulatory zapamiętują ostatnio wpisane wartości (nie trafiają do kopii zapasowej).
 
