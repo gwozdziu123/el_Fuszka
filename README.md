@@ -85,7 +85,15 @@ Części dodane już do projektów nie zmieniają się przy imporcie.
      uzupełniają się z projektu. Skrót: menu **⋮** w projekcie → **Utwórz wycenę**.
    - **Pusta wycena** – pozycje dodajesz ręcznie (nazwa z podpowiedziami z katalogu, ilość, j.m., cena).
 3. Wycena ma numer (W/kolejny/rok), datę, dane zamawiającego, pole „Dotyczy” i uwagi – wszystko edytowalne.
+   Pozycje są podzielone na dwie kategorie: **Materiały** i **Robocizna** – każda ma swoją tabelę z własną sumą
+   i przyciskiem **Dodaj**. Kategorię pozycji można zmienić w jej oknie (przełącznik Materiał / Robocizna).
+   Na końcu jest podsumowanie: Materiały + Robocizna = **Razem**.
+   - Z projektu: części → Materiały; dojazdy i dni pracy → Robocizna.
+   - Starsze wyceny (sprzed v1.8.0) są dzielone automatycznie: pozycje w h, km lub usł. oraz nazwy zaczynające się
+     od „Robocizna” / „Dojazd” → Robocizna, reszta → Materiały.
 4. Przyciski **PDF** / **Word (DOCX)** tworzą plik, który można udostępnić (WhatsApp, e-mail…) lub zapisać w telefonie.
+   W pliku są osobne tabele „Materiały” i „Robocizna” (każda z sumą) oraz tabela „Podsumowanie” z kwotą **Razem**.
+   Gdy wycena ma pozycje tylko z jednej kategorii, jest jedna tabela zakończona wierszem „Razem”.
    Nazwa pliku zaczyna się od treści pola „Dotyczy”, np. `Wymiana_rozdzielnicy_Wycena_W-1-2026.pdf`
    (puste „Dotyczy” → `Wycena_W-1-2026.pdf`).
 

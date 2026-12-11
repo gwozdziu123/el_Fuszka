@@ -281,7 +281,7 @@ select.inp{appearance:none;-webkit-appearance:none;background-image:linear-gradi
 <script>
 'use strict';
 /* ================= Stałe i dane ================= */
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.8.0';
 const KEY = 'wyceny.data.v1';
 const STATUSES = [
   {k:'wycena', l:'Wycena'},
@@ -345,7 +345,7 @@ function normalize(d){
     quotes:Array.isArray(d.quotes) ? d.quotes.filter(x=>x && x.id).map(x=>({
       number:'', date:todayISO(), subject:'', notes:'', projectId:null, ...x,
       client:{name:'', address:'', phone:'', ...(x.client||{})},
-      items:Array.isArray(x.items) ? x.items : []
+      items:Array.isArray(x.items) ? x.items.filter(it=>it && typeof it==='object').map(it=>({...it, cat: guessQCat(it)})) : []
     })) : [],
     projects:Array.isArray(d.projects) ? d.projects.filter(p=>p && p.id).map(p=>({
       status:'wycena', notes:'', address:'', phone:'', distance:null, ...p,
@@ -1305,7 +1305,20 @@ function viewCalcList(){
 
 /* ================= Wyceny ================= */
 const UNITS = ['szt.', 'm', 'kpl.', 'h', 'km', 'usł.'];
-const quoteTotal = q => r2(q.items.reduce((s, it) => s + r2((Number(it.qty)||0) * (Number(it.price)||0)), 0));
+/* Kategorie pozycji wyceny (v1.8.0): osobne tabele, suma dopiero na końcu */
+const QCATS = [
+  {k:'mat', l:'Materiały', one:'Materiał', sum:'Suma materiałów', empty:'Brak materiałów'},
+  {k:'labor', l:'Robocizna', one:'Robocizna', sum:'Suma robocizny', empty:'Brak pozycji robocizny'}
+];
+/* Stare pozycje (bez kategorii): h, km, usł. oraz nazwy „Robocizna…/Dojazd…” → robocizna, reszta → materiały */
+function guessQCat(it){
+  if(it.cat==='mat' || it.cat==='labor') return it.cat;
+  if(['h', 'km', 'usł.'].includes(it.unit) || /^\s*(robocizna|dojazd|przyjazd)/i.test(it.name||'')) return 'labor';
+  return 'mat';
+}
+const sumQItems = arr => r2(arr.reduce((s, it) => s + r2((Number(it.qty)||0) * (Number(it.price)||0)), 0));
+const quoteCatItems = (q, cat) => q.items.filter(it => (it.cat||'mat')===cat);
+const quoteTotal = q => sumQItems(q.items);
 const getQuote = id => db.quotes.find(q => q.id===id);
 const docMoney = n => fm(n).replace(/[  ]/g, ' ');
 const docNum = n => fn(n).replace(/[  ]/g, ' ');
@@ -1321,21 +1334,21 @@ function quoteItemsFromProject(p, mode){
   const tr = itemsOf(p,'travel'), lb = itemsOf(p,'labor'), pt = itemsOf(p,'part');
   const same = (arr, k) => arr.length && arr.every(x => Number(x[k])===Number(arr[0][k]));
   if(mode==='detail'){
-    tr.forEach(t => out.push({name:`Dojazd${t.date ? ' ' + fmtDate(t.date) : ''} (${fn(t.km)} km × 2)`, qty:r2(t.km*2), unit:'km', price:Number(t.rate)||0}));
-    lb.forEach(l => out.push({name:`Robocizna ${fmtDate(l.date)}${l.desc ? ' – ' + l.desc : ''}`, qty:Number(l.hours)||0, unit:'h', price:Number(l.rate)||0}));
-    pt.forEach(x => out.push({name:x.name, qty:Number(x.qty)||0, unit:'szt.', price:Number(x.price)||0}));
+    pt.forEach(x => out.push({cat:'mat', name:x.name, qty:Number(x.qty)||0, unit:'szt.', price:Number(x.price)||0}));
+    tr.forEach(t => out.push({cat:'labor', name:`Dojazd${t.date ? ' ' + fmtDate(t.date) : ''} (${fn(t.km)} km × 2)`, qty:r2(t.km*2), unit:'km', price:Number(t.rate)||0}));
+    lb.forEach(l => out.push({cat:'labor', name:`Robocizna ${fmtDate(l.date)}${l.desc ? ' – ' + l.desc : ''}`, qty:Number(l.hours)||0, unit:'h', price:Number(l.rate)||0}));
   } else {
     if(tr.length){
       const tot = r2(tr.reduce((s,t)=>s+itemTotal(t),0));
       const name = `Dojazd (${tr.length} ${plural(tr.length,'przyjazd','przyjazdy','przyjazdów')})`;
-      out.push(same(tr,'rate') ? {name, qty:r2(tr.reduce((s,t)=>s+t.km*2,0)), unit:'km', price:Number(tr[0].rate)||0} : {name, qty:1, unit:'kpl.', price:tot});
+      out.push(same(tr,'rate') ? {cat:'labor', name, qty:r2(tr.reduce((s,t)=>s+t.km*2,0)), unit:'km', price:Number(tr[0].rate)||0} : {cat:'labor', name, qty:1, unit:'kpl.', price:tot});
     }
     if(lb.length){
       const tot = r2(lb.reduce((s,l)=>s+itemTotal(l),0));
-      out.push(same(lb,'rate') ? {name:'Robocizna', qty:r2(lb.reduce((s,l)=>s+Number(l.hours),0)), unit:'h', price:Number(lb[0].rate)||0} : {name:'Robocizna', qty:1, unit:'kpl.', price:tot});
+      out.push(same(lb,'rate') ? {cat:'labor', name:'Robocizna', qty:r2(lb.reduce((s,l)=>s+Number(l.hours),0)), unit:'h', price:Number(lb[0].rate)||0} : {cat:'labor', name:'Robocizna', qty:1, unit:'kpl.', price:tot});
     }
     if(pt.length){
-      out.push({name:'Materiały', qty:1, unit:'kpl.', price:r2(pt.reduce((s,x)=>s+itemTotal(x),0))});
+      out.unshift({cat:'mat', name:'Materiały', qty:1, unit:'kpl.', price:r2(pt.reduce((s,x)=>s+itemTotal(x),0))});
     }
   }
   return out.map(it => ({id: uid(), ...it}));
@@ -1453,11 +1466,15 @@ function viewQuote(id){
       <div class="field"><label for="q-cphone">Telefon zamawiającego</label><input class="inp" id="q-cphone" type="tel" inputmode="tel" data-k="client.phone" value="${esc(q.client.phone)}" placeholder="opcjonalnie"></div>
       <div class="field" style="margin-bottom:0"><label for="q-subject">Dotyczy</label><input class="inp" id="q-subject" data-k="subject" value="${esc(q.subject)}" placeholder="np. wymiana rozdzielnicy (opcjonalnie)" autocapitalize="sentences"></div>
     </section>
+    ${QCATS.map(c => { const list = quoteCatItems(q, c.k); return `<section class="card">
+      <div class="sec-head"><h3>${c.l} <span class="muted">(${list.length})</span></h3>
+        <button class="btn-add" data-qadd="${c.k}">${ic('plus')}Dodaj</button></div>
+      ${list.length ? list.map((it, i) => `<button class="row" data-qit="${it.id}"><div class="row-main"><div class="row-title">${i+1}. ${esc(it.name)}</div><div class="row-sub">${fn(it.qty)} ${esc(it.unit)} × ${fm(it.price)}</div></div><div class="row-amt">${fm(r2(it.qty*it.price))}</div></button>`).join('') : `<div class="empty-sm">${c.empty}</div>`}
+      ${list.length ? `<div class="sec-sum"><span>${c.sum}</span><span>${fm(sumQItems(list))}</span></div>` : ''}
+    </section>`; }).join('')}
     <section class="card summary">
-      <div class="sec-head"><h3>Pozycje <span class="muted">(${q.items.length})</span></h3>
-        <button class="btn-add" data-qadd>${ic('plus')}Dodaj</button></div>
-      ${q.items.length ? q.items.map((it, i) => `<button class="row" data-qit="${it.id}"><div class="row-main"><div class="row-title">${i+1}. ${esc(it.name)}</div><div class="row-sub">${fn(it.qty)} ${esc(it.unit)} × ${fm(it.price)}</div></div><div class="row-amt">${fm(r2(it.qty*it.price))}</div></button>`).join('') : '<div class="empty-sm">Brak pozycji – dodaj je przyciskiem „Dodaj”.</div>'}
-      <div class="sum-total" style="margin-top:0"><span>Razem</span><b>${fm(total)}</b></div>
+      ${QCATS.map(c => `<div class="sum-row"><span>${c.l}</span><span>${fm(sumQItems(quoteCatItems(q, c.k)))}</span></div>`).join('')}
+      <div class="sum-total"><span>Razem</span><b>${fm(total)}</b></div>
     </section>
     <section class="card notes"><div class="sec-head"><h3>Uwagi</h3></div>
       <textarea id="q-notes" data-k="notes" placeholder="np. termin realizacji, gwarancja, warunki płatności…">${esc(q.notes)}</textarea></section>
@@ -1476,7 +1493,8 @@ function viewQuote(id){
     el.addEventListener('blur', () => { clearTimeout(quoteSaveT); touch(q); save(); $('#topbar h1').textContent = q.number; });
   });
   view.onclick = e => {
-    if(e.target.closest('[data-qadd]')){ quoteItemSheet(q); return; }
+    const add = e.target.closest('[data-qadd]');
+    if(add){ quoteItemSheet(q, null, add.dataset.qadd); return; }
     const r = e.target.closest('[data-qit]');
     if(r){ const it = q.items.find(x => x.id===r.dataset.qit); if(it) quoteItemSheet(q, it); return; }
     const g = e.target.closest('[data-gen]');
@@ -1521,10 +1539,17 @@ function quoteMenu(q){
     }
   });
 }
-function quoteItemSheet(q, it){
+function quoteItemSheet(q, it, cat){
   const isNew = !it;
-  const d = it || {name:'', qty:1, unit:'szt.', price:null};
-  openSheet(isNew ? 'Nowa pozycja' : 'Pozycja wyceny', `
+  const c0 = it ? (it.cat||'mat') : (cat==='labor' ? 'labor' : 'mat');
+  const d = it || (c0==='labor'
+    ? {name:'', qty:1, unit:'h', price: db.settings.hourRate ? db.settings.hourRate : null}
+    : {name:'', qty:1, unit:'szt.', price:null});
+  const titleNew = c0==='labor' ? 'Nowa pozycja robocizny' : 'Nowy materiał';
+  openSheet(isNew ? titleNew : 'Pozycja wyceny', `
+    <div class="field"><span class="flabel">Kategoria</span>
+      <div class="segp" data-seg="cat">${QCATS.map(c => `<button type="button" data-v="${c.k}" class="${c.k===c0?'on':''}">${c.one}</button>`).join('')}</div>
+      <input type="hidden" name="cat" value="${c0}"></div>
     <div class="field"><label for="f-name">Nazwa</label>
       <input class="inp" id="f-name" name="name" value="${esc(d.name)}" placeholder="Wpisz lub wybierz z katalogu" autocapitalize="sentences" enterkeyhint="done">
       <div class="sugg" id="sugg" hidden></div></div>
@@ -1542,6 +1567,18 @@ function quoteItemSheet(q, it){
     },
     onMount: form => {
       const nameEl = form.elements.name, sugg = $('#sugg', form);
+      const segC = $('[data-seg="cat"]', form);
+      const setCat = v => {
+        $$('[data-v]', segC).forEach(x => x.classList.toggle('on', x.dataset.v===v));
+        const prev = form.elements.cat.value; form.elements.cat.value = v;
+        if(isNew && prev!==v){
+          const u = form.elements.unit;
+          if(v==='labor' && u.value==='szt.'){ u.value = 'h'; if(!form.elements.price.value && db.settings.hourRate) form.elements.price.value = inVal(db.settings.hourRate); }
+          else if(v==='mat' && u.value==='h') u.value = 'szt.';
+          upd();
+        }
+      };
+      segC.onclick = e => { const b = e.target.closest('[data-v]'); if(b) setCat(b.dataset.v); };
       const draw = () => {
         const qq = norm(nameEl.value.trim());
         const list = db.catalog.filter(c => qq && norm(c.name).includes(qq)).sort((a,b)=>a.name.localeCompare(b.name,'pl')).slice(0,30);
@@ -1558,7 +1595,7 @@ function quoteItemSheet(q, it){
         const b = e.target.closest('[data-cid]'); if(!b) return;
         const c = db.catalog.find(x => x.id===b.dataset.cid); if(!c) return;
         nameEl.value = c.name; form.elements.price.value = inVal(c.price); form.elements.unit.value = 'szt.';
-        sugg.hidden = true; upd();
+        sugg.hidden = true; setCat('mat'); upd();
       };
       form.elements.unit.onchange = upd;
       bindSteppers(form, upd); upd();
@@ -1570,7 +1607,7 @@ function quoteItemSheet(q, it){
       if(!name) return markErr(form, 'name', 'Podaj nazwę');
       if(qty===null || qty<=0) return markErr(form, 'qty', 'Podaj ilość');
       if(price===null || price<0) return markErr(form, 'price', 'Podaj cenę');
-      const data = {name, qty, unit: form.elements.unit.value, price};
+      const data = {cat: form.elements.cat.value==='labor' ? 'labor' : 'mat', name, qty, unit: form.elements.unit.value, price};
       if(isNew) q.items.push({id: uid(), ...data}); else Object.assign(it, data);
       touch(q); save(); toast(isNew ? 'Dodano pozycję' : 'Zapisano');
     }
@@ -1594,7 +1631,11 @@ function quoteDocData(q){
   if(q.client.phone) buyer.push('tel. ' + q.client.phone);
   return {
     title: `Wycena nr ${q.number}`, date: fmtDate(q.date), seller, buyer, subject: q.subject.trim(),
-    rows: q.items.map((it, i) => [String(i+1), it.name, docNum(it.qty), it.unit, docMoney(it.price), docMoney(r2(it.qty*it.price))]),
+    sections: QCATS.map(c => {
+      const list = quoteCatItems(q, c.k);
+      return {title: c.l, sumLabel: c.sum, sum: docMoney(sumQItems(list)),
+        rows: list.map((it, i) => [String(i+1), it.name, docNum(it.qty), it.unit, docMoney(it.price), docMoney(r2(it.qty*it.price))])};
+    }).filter(s => s.rows.length),
     total: docMoney(quoteTotal(q)), notes: (q.notes||'').trim()
   };
 }
@@ -1655,20 +1696,48 @@ async function buildQuotePdf(q){
     const parts = doc.splitTextToSize(D.subject, CW - 18); doc.text(parts, M + 17, y); y += parts.length * 4.6;
   }
   y += 3;
-  const opts = {
+  const autoTable = o => { if(typeof doc.autoTable === 'function') doc.autoTable(o); else window.jspdf_autotable.autoTable(doc, o); return doc.lastAutoTable.finalY; };
+  const baseStyles = {font:'ElfSans', fontSize:9.5, cellPadding:2, textColor:[17,24,39], lineColor:[200,205,215], lineWidth:0.2, valign:'middle'};
+  const footStyles = {font:'ElfSans', fontStyle:'bold', fillColor:[230,237,255], textColor:[17,24,39], fontSize:10.5};
+  const itemsTable = (rows, footLabel, footVal) => autoTable({
     startY: y, margin: {left: M, right: M, bottom: 18},
     head: [['Lp.', 'Nazwa', 'Ilość', 'j.m.', 'Cena jedn.', 'Wartość']],
-    body: D.rows.length ? D.rows : [['', 'Brak pozycji', '', '', '', '']],
-    foot: [[{content:'Razem', colSpan:5, styles:{halign:'right'}}, {content:D.total, styles:{halign:'right'}}]],
-    showFoot: 'lastPage',
-    styles: {font:'ElfSans', fontSize:9.5, cellPadding:2, textColor:[17,24,39], lineColor:[200,205,215], lineWidth:0.2, valign:'middle'},
+    body: rows,
+    foot: [[{content:footLabel, colSpan:5, styles:{halign:'right'}}, {content:footVal, styles:{halign:'right'}}]],
+    showFoot: 'lastPage', rowPageBreak: 'avoid',
+    styles: baseStyles,
     headStyles: {font:'ElfSans', fontStyle:'bold', fillColor:[29,78,216], textColor:255, halign:'center'},
-    footStyles: {font:'ElfSans', fontStyle:'bold', fillColor:[230,237,255], textColor:[17,24,39], fontSize:11},
+    footStyles,
     columnStyles: {0:{halign:'center', cellWidth:10}, 1:{cellWidth:'auto'}, 2:{halign:'right', cellWidth:17}, 3:{halign:'center', cellWidth:13}, 4:{halign:'right', cellWidth:27}, 5:{halign:'right', cellWidth:29}}
-  };
-  if(typeof doc.autoTable === 'function') doc.autoTable(opts);
-  else window.jspdf_autotable.autoTable(doc, opts);
-  y = doc.lastAutoTable.finalY + 9;
+  });
+  const many = D.sections.length > 1;
+  if(!D.sections.length){
+    y = itemsTable([['', 'Brak pozycji', '', '', '', '']], 'Razem', D.total) + 9;
+  } else {
+    D.sections.forEach(sec => {
+      if(y + 28 > PH - 18){ doc.addPage(); y = 20; }
+      doc.setFont('ElfSans', 'bold'); doc.setFontSize(11.5); doc.setTextColor(29, 78, 216); doc.text(sec.title, M, y + 1);
+      doc.setTextColor(17, 24, 39); y += 3.5;
+      y = itemsTable(sec.rows, many ? sec.sumLabel : 'Razem', sec.sum) + 8;
+    });
+    if(many){
+      // Podsumowanie: koszty sumowane dopiero na końcu
+      const SW = 86;
+      if(y + 8 + D.sections.length * 7 + 9 > PH - 18){ doc.addPage(); y = 20; }
+      doc.setFont('ElfSans', 'bold'); doc.setFontSize(11.5); doc.setTextColor(29, 78, 216); doc.text('Podsumowanie', PW - M - SW, y + 1);
+      doc.setTextColor(17, 24, 39); y += 3.5;
+      y = autoTable({
+        startY: y, margin: {left: PW - M - SW, right: M, bottom: 18},
+        body: D.sections.map(s => [s.title, s.sum]),
+        foot: [['Razem', D.total]],
+        showFoot: 'lastPage',
+        styles: {...baseStyles, fontSize:10},
+        footStyles: {...footStyles, fontSize:11.5},
+        columnStyles: {0:{cellWidth:'auto'}, 1:{halign:'right', cellWidth:34}},
+        didParseCell: data => { if(data.section==='foot' && data.column.index===1) data.cell.styles.halign = 'right'; }
+      }) + 9;
+    }
+  }
   if(D.notes){
     const parts = doc.splitTextToSize(D.notes, CW);
     if(y + 10 > PH - 18){ doc.addPage(); y = 20; }
@@ -1740,12 +1809,27 @@ function buildQuoteDocx(q){
   const bd = '<w:tblBorders><w:top w:val="single" w:sz="4" w:color="C8CDD7"/><w:left w:val="single" w:sz="4" w:color="C8CDD7"/><w:bottom w:val="single" w:sz="4" w:color="C8CDD7"/><w:right w:val="single" w:sz="4" w:color="C8CDD7"/><w:insideH w:val="single" w:sz="4" w:color="C8CDD7"/><w:insideV w:val="single" w:sz="4" w:color="C8CDD7"/></w:tblBorders>';
   const head = ['Lp.', 'Nazwa', 'Ilość', 'j.m.', 'Cena jedn.', 'Wartość'];
   const aligns = ['center', 'left', 'right', 'center', 'right', 'right'];
-  let tbl = `<w:tbl><w:tblPr><w:tblW w:w="10206" w:type="dxa"/>${bd}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="57" w:type="dxa"/><w:left w:w="85" w:type="dxa"/><w:bottom w:w="57" w:type="dxa"/><w:right w:w="85" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${W.map(w => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>`;
-  tbl += `<w:tr><w:trPr><w:tblHeader/></w:trPr>${head.map((h, i) => cell(W[i], cellP(h, {b:true, color:'FFFFFF', jc:'center', sz:19}), {fill:'1D4ED8'})).join('')}</w:tr>`;
-  const rows = D.rows.length ? D.rows : [['', 'Brak pozycji', '', '', '', '']];
-  rows.forEach(r => { tbl += `<w:tr><w:trPr><w:cantSplit/></w:trPr>${r.map((v, i) => cell(W[i], cellP(v, {jc: aligns[i], sz:19}))).join('')}</w:tr>`; });
-  tbl += `<w:tr>${cell(W[0]+W[1]+W[2]+W[3]+W[4], cellP('Razem', {b:true, jc:'right', sz:22}), {span:5, fill:'E6EDFF'})}${cell(W[5], cellP(D.total, {b:true, jc:'right', sz:22}), {fill:'E6EDFF'})}</w:tr></w:tbl>`;
-  body += tbl;
+  const mar = '<w:tblCellMar><w:top w:w="57" w:type="dxa"/><w:left w:w="85" w:type="dxa"/><w:bottom w:w="57" w:type="dxa"/><w:right w:w="85" w:type="dxa"/></w:tblCellMar>';
+  const itemsTbl = (rows, footLabel, footVal) => {
+    let tbl = `<w:tbl><w:tblPr><w:tblW w:w="10206" w:type="dxa"/>${bd}<w:tblLayout w:type="fixed"/>${mar}</w:tblPr><w:tblGrid>${W.map(w => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>`;
+    tbl += `<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>${head.map((h, i) => cell(W[i], cellP(h, {b:true, color:'FFFFFF', jc:'center', sz:19}), {fill:'1D4ED8'})).join('')}</w:tr>`;
+    rows.forEach(r => { tbl += `<w:tr><w:trPr><w:cantSplit/></w:trPr>${r.map((v, i) => cell(W[i], cellP(v, {jc: aligns[i], sz:19}))).join('')}</w:tr>`; });
+    tbl += `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cell(W[0]+W[1]+W[2]+W[3]+W[4], cellP(footLabel, {b:true, jc:'right', sz:21}), {span:5, fill:'E6EDFF'})}${cell(W[5], cellP(footVal, {b:true, jc:'right', sz:21}), {fill:'E6EDFF'})}</w:tr></w:tbl>`;
+    return tbl;
+  };
+  const secHead = (text, o={}) => `<w:p><w:pPr><w:keepNext/><w:spacing w:before="${o.before ?? 200}" w:after="80"/>${o.jc ? `<w:jc w:val="${o.jc}"/>` : ''}</w:pPr>${run(text, {b:true, sz:23, color:'1D4ED8'})}</w:p>`;
+  const many = D.sections.length > 1;
+  if(!D.sections.length) body += itemsTbl([['', 'Brak pozycji', '', '', '', '']], 'Razem', D.total);
+  else D.sections.forEach((sec, i) => { body += secHead(sec.title, {before: i ? 280 : 0}) + itemsTbl(sec.rows, many ? sec.sumLabel : 'Razem', sec.sum); });
+  if(many){
+    // Podsumowanie: koszty sumowane dopiero na końcu (tabela wyrównana do prawej)
+    const SW = [3000, 1900];
+    body += `<w:p><w:pPr><w:keepNext/><w:spacing w:before="280" w:after="80"/><w:ind w:left="${10206 - SW[0] - SW[1]}"/></w:pPr>${run('Podsumowanie', {b:true, sz:23, color:'1D4ED8'})}</w:p>`;
+    let st = `<w:tbl><w:tblPr><w:tblW w:w="${SW[0]+SW[1]}" w:type="dxa"/><w:jc w:val="right"/>${bd}<w:tblLayout w:type="fixed"/>${mar}</w:tblPr><w:tblGrid><w:gridCol w:w="${SW[0]}"/><w:gridCol w:w="${SW[1]}"/></w:tblGrid>`;
+    D.sections.forEach(sec => { st += `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cell(SW[0], cellP(sec.title, {sz:20}))}${cell(SW[1], cellP(sec.sum, {jc:'right', sz:20}))}</w:tr>`; });
+    st += `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cell(SW[0], cellP('Razem', {b:true, sz:23}), {fill:'E6EDFF'})}${cell(SW[1], cellP(D.total, {b:true, jc:'right', sz:23}), {fill:'E6EDFF'})}</w:tr></w:tbl>`;
+    body += st;
+  }
   if(D.notes){
     body += para(run('Uwagi', {b:true, sz:21}), {before:320, after:80});
     D.notes.split(/\r?\n/).forEach(l => { body += para(run(l), {after:40}); });
